@@ -311,16 +311,20 @@ class AIService:
                 self._advance_rotation()
                 return analysis
 
-        # Step 3: Try backup provider (if configured)
+        # Step 3: Try backup provider (if configured) across its model chain
         if self.backup:
-            try:
-                logger.info("Trying backup AI provider...")
-                analysis = await self.backup.analyze_news(title, content)
-                analysis = await self._post_process_analysis(analysis, title)
-                self._advance_rotation()
-                return analysis
-            except Exception as e2:
-                logger.error("Backup AI provider also failed: %s", e2)
+            for backup_model in self._backup_model_chain():
+                try:
+                    logger.info("Trying backup AI provider (%s)...", backup_model)
+                    self.backup.model = backup_model
+                    analysis = await self.backup.analyze_news(title, content)
+                    analysis = await self._post_process_analysis(analysis, title)
+                    model_health.record_success(backup_model)
+                    self._advance_rotation()
+                    return analysis
+                except Exception as e2:
+                    model_health.record_error(backup_model, str(e2))
+                    logger.error("Backup AI provider (%s) also failed: %s", backup_model, e2)
 
         # Step 3b: Try the tertiary provider (Mistral) with its own model chain
         if self.tertiary:
@@ -391,17 +395,29 @@ class AIService:
                     self._mark_quota_exhausted(try_model, cooldown=90)
                 logger.warning("Digest model %s failed: %s", try_model, err_str[:100])
 
-        # Backup provider
+        # Backup provider — walk its model chain so one dead free model
+        # (e.g. an upstream-degraded OpenRouter endpoint) does not block it.
         if self.backup:
-            try:
-                digest_items = await self.backup.generate_digest(news_items)
-                if self.translator:
-                    for item in digest_items:
-                        text = item.get("text") or ""
-                        if text and _needs_translation(text):
-                            item["text"] = await self.translator.translate_to_uzbek(text)
-                return digest_items
-            except Exception as e2:
-                logger.error("Backup digest also failed: %s", e2)
+            for backup_model in self._backup_model_chain():
+                try:
+                    self.backup.model = backup_model
+                    digest_items = await self.backup.generate_digest(news_items)
+                    if self.translator:
+                        for item in digest_items:
+                            text = item.get("text") or ""
+                            if text and _needs_translation(text):
+                                item["text"] = await self.translator.translate_to_uzbek(text)
+                    return digest_items
+                except Exception as e2:
+                    logger.error("Backup digest (%s) also failed: %s", backup_model, e2)
 
         return []
+
+    def _backup_model_chain(self) -> list[str]:
+        """Model chain for the configured backup provider."""
+        if not self.backup:
+            return []
+        try:
+            return TranslationService._models_for(self.backup)
+        except Exception:
+            return [self.backup.model]

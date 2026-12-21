@@ -15,6 +15,13 @@ from src.ai_service.prompt_loader import get_analysis_prompt, load_prompt
 
 logger = logging.getLogger(__name__)
 
+# Serialise outbound requests per provider so concurrent jobs (collection,
+# digest, translation) cannot burst past the free-tier rate limits.
+# The lock is held only across the pacing sleep — enough to guarantee
+# minimum spacing between request start times.
+_OPENROUTER_PACE_LOCK = asyncio.Lock()
+_MISTRAL_PACE_LOCK = asyncio.Lock()
+
 # Valid sentiment values
 _VALID_SENTIMENTS = {"bullish", "bearish", "neutral"}
 
@@ -460,8 +467,9 @@ class OpenRouterProvider(BaseAIProvider):
         return {"Referer": "https://github.com/crypto-news-bot"}
 
     async def _before_request(self) -> None:
-        # Respect OpenRouter free-tier rate limits (~20 RPM)
-        await asyncio.sleep(2)
+        # Respect OpenRouter free-tier rate limits (~20 RPM) across all jobs
+        async with _OPENROUTER_PACE_LOCK:
+            await asyncio.sleep(3)
 
 
 class OmniRouteProvider(BaseAIProvider):
@@ -562,8 +570,10 @@ class MistralProvider(BaseAIProvider):
         return self._api_key
 
     async def _before_request(self) -> None:
-        # Mistral free tier allows ~1 req/s — keep a polite gap to avoid 429s
-        await asyncio.sleep(1.5)
+        # Mistral free tier allows ~1 req/s — serialise all requests (shared
+        # across instances via the module lock) and keep a polite gap.
+        async with _MISTRAL_PACE_LOCK:
+            await asyncio.sleep(2.0)
 
 
 class MillionSeekProvider(BaseAIProvider):

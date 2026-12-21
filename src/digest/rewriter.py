@@ -12,6 +12,7 @@ from typing import Any
 
 from src.ai_service.prompt_loader import load_prompt
 from src.ai_service.service import AIService
+from src.ai_service.translation import TranslationService
 from src.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -143,15 +144,9 @@ class DigestRewriter:
             providers.append(tertiary)
 
         for provider in providers:
-            chain = models
-            pname = type(provider).__name__
-            if pname == "MistralProvider":
-                chain = list(getattr(self.ai_service, "_tertiary_models", []) or [tertiary.model])
-            elif pname == "MillionSeekProvider":
-                chain = [m.strip() for m in (settings.millionseek_models or "").split(",") if m.strip()]
-                chain = chain or ["deepseek-v4.1-flash-free"]
-            elif pname == "OpenRouterProvider":
-                chain = [m for m in models if "/" in m] or models
+            # Provider-aware model chain (OpenRouter slugs vs MillionSeek vs
+            # Mistral names must never be mixed across providers).
+            chain = TranslationService._models_for(provider)
             for model in chain:
                 try:
                     provider.model = model
