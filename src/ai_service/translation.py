@@ -42,7 +42,7 @@ class TranslationService:
                 names.append(candidate)
         if settings.ai_backup_provider and settings.ai_backup_provider not in names:
             names.append(settings.ai_backup_provider)
-        for candidate in ("millionseek", "dashscope", "openrouter"):
+        for candidate in ("openrouter", "dashscope", "millionseek"):
             if candidate not in names:
                 names.append(candidate)
         # OmniRoute is self-hosted with optional auth — only auto-add it when
