@@ -12,6 +12,7 @@ from typing import Any
 
 from src.ai_service.prompt_loader import load_prompt
 from src.ai_service.service import AIService
+from src.ai_service.text_clean import clean_ai_text
 from src.ai_service.translation import TranslationService
 from src.core.config import settings
 
@@ -183,15 +184,15 @@ class DigestRewriter:
         key_facts = data.get("key_facts", []) or []
         if not isinstance(key_facts, list):
             key_facts = []
-        key_facts = [str(f).strip() for f in key_facts if str(f).strip()][:5]
+        key_facts = [clean_ai_text(f) for f in key_facts if clean_ai_text(f)][:5]
 
-        title_uz = str(data.get("title_uz", "") or "").strip()
-        summary_uz = str(data.get("summary_uz", "") or "").strip()
-        commentary_uz = str(data.get("commentary_uz", "") or "").strip()
-        analysis_uz = str(data.get("analysis_uz", "") or "").strip()
-        teaser_uz = str(data.get("teaser_uz", "") or "").strip()
+        title_uz = clean_ai_text(data.get("title_uz", ""))
+        summary_uz = clean_ai_text(data.get("summary_uz", ""))
+        commentary_uz = clean_ai_text(data.get("commentary_uz", ""))
+        analysis_uz = clean_ai_text(data.get("analysis_uz", ""))
+        teaser_uz = clean_ai_text(data.get("teaser_uz", ""))
         emoji = str(data.get("emoji", "") or "").strip()
-        category = str(data.get("category", "") or "").strip()
+        category = clean_ai_text(data.get("category", ""))
 
         # Fallbacks per field so the page never has empty sections
         if not title_uz:
@@ -232,9 +233,9 @@ class DigestRewriter:
         """Build an item from existing analysis when AI rewrite fails."""
         fallback = item.get("fallback") or {}
         if isinstance(fallback, dict):
-            title_uz = str(fallback.get("title_uz", "") or "") or str(item.get("title", "") or "")
-            summary_uz = str(fallback.get("summary_uz", "") or "") or title_uz
-            analysis_uz = str(fallback.get("analysis_uz", "") or "") or summary_uz
+            title_uz = clean_ai_text(fallback.get("title_uz", "")) or str(item.get("title", "") or "")
+            summary_uz = clean_ai_text(fallback.get("summary_uz", "")) or title_uz
+            analysis_uz = clean_ai_text(fallback.get("analysis_uz", "")) or summary_uz
             sentiment = str(fallback.get("sentiment", "neutral") or "neutral")
             if sentiment not in _VALID_SENTIMENTS:
                 sentiment = "neutral"

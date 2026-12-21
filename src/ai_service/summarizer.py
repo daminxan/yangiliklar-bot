@@ -812,17 +812,25 @@ class GeminiProvider(BaseAIProvider):
             "User-Agent": _BROWSER_UA,
             "Accept": "application/json",
         }
+        # Free-tier Gemini allows ~15 requests/minute; a 4s gap keeps the
+        # collection + translation jobs comfortably below that ceiling.
         async with _GEMINI_PACE_LOCK:
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(4.0)
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             resp = None
-            for attempt in range(2):
+            for attempt in range(3):
                 resp = await client.post(
                     url, params={"key": self._api_key}, headers=headers, json=payload
                 )
-                if resp.status_code in (429, 503) and attempt == 0:
-                    logger.warning("Gemini %s — retrying once after 3s", resp.status_code)
-                    await asyncio.sleep(3)
+                if resp.status_code in (429, 503) and attempt < 2:
+                    delay = 3 if attempt == 0 else 8
+                    retry_after = resp.headers.get("Retry-After")
+                    if retry_after and retry_after.isdigit():
+                        delay = min(max(int(retry_after), 1), 20)
+                    logger.warning(
+                        "Gemini %s — retry %d/2 after %ss", resp.status_code, attempt + 1, delay
+                    )
+                    await asyncio.sleep(delay)
                     continue
                 if (
                     resp.status_code == 400

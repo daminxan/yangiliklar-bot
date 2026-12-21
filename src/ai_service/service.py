@@ -9,6 +9,7 @@ from src.core.config import settings
 from src.ai_service import model_health
 from src.ai_service.models import NewsAnalysis
 from src.ai_service.rate_limit import ModelDailyLimiter
+from src.ai_service.text_clean import clean_ai_text
 from src.ai_service.summarizer import (
     DashScopeProvider,
     GeminiProvider,
@@ -299,6 +300,11 @@ class AIService:
         # Fallback analysis if empty
         if not analysis.analysis_uz.strip():
             analysis.analysis_uz = "Yangilik tavsifi mavjud emas."
+
+        # Strip markdown artefacts (**, backticks, headings) before saving.
+        analysis.title_uz = clean_ai_text(analysis.title_uz)
+        analysis.summary_uz = clean_ai_text(analysis.summary_uz)
+        analysis.analysis_uz = clean_ai_text(analysis.analysis_uz)
 
         # Validate sentiment
         if analysis.sentiment not in {"bullish", "bearish", "neutral"}:

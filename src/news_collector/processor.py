@@ -8,6 +8,7 @@ from src.core.database import get_session
 from src.core.repositories import NewsRepository
 from src.ai_service.service import AIService
 from src.ai_service.models import NewsAnalysis
+from src.ai_service.text_clean import clean_ai_text
 from src.news_collector.models import RawNewsItem
 from src.news_collector.topic_emoji import get_topic_emoji
 
@@ -73,16 +74,16 @@ class NewsProcessor:
 
     async def _save_news(self, item: RawNewsItem, analysis: NewsAnalysis) -> object:
         # Use AI-translated title if available; otherwise keep original
-        title_uz = analysis.title_uz.strip() if analysis.title_uz else item.title
-        if not title_uz:
-            title_uz = item.title
+        title_uz = clean_ai_text(analysis.title_uz) or item.title
+        summary_uz = clean_ai_text(analysis.summary_uz)
+        analysis_uz = clean_ai_text(analysis.analysis_uz)
 
         async with get_session() as session:
             repo = NewsRepository(session)
             return await repo.create(
                 title=title_uz,
-                summary=analysis.summary_uz,
-                analysis=analysis.analysis_uz,
+                summary=summary_uz,
+                analysis=analysis_uz,
                 content_hash=item.content_hash(),
                 source_url=item.url,
                 source_name=item.source_name,

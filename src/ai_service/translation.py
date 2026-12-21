@@ -142,7 +142,7 @@ class TranslationService:
     # the number of API calls low.
     _CHUNK_CHARS = 2500
 
-    async def translate_to_uzbek(self, text: str) -> str:
+    async def translate_to_uzbek(self, text: str, prompt_name: str = "translate") -> str:
         """Translate text from any language to Uzbek using AI.
 
         Long texts are split into sentence-boundary chunks and each chunk is
@@ -157,13 +157,13 @@ class TranslationService:
         chunks = self._split_chunks(text)
 
         if len(chunks) == 1:
-            result = await self._translate_chunk(chunks[0], system)
+            result = await self._translate_chunk(chunks[0], system, prompt_name)
             return result if result is not None else text
 
         parts: list[str] = []
         for n, chunk in enumerate(chunks, 1):
             logger.info("Translating chunk %d/%d (%d chars)", n, len(chunks), len(chunk))
-            result = await self._translate_chunk(chunk, system)
+            result = await self._translate_chunk(chunk, system, prompt_name)
             if result is None:
                 # Keep the original chunk so the final text stays complete
                 # rather than silently losing content.
@@ -173,11 +173,11 @@ class TranslationService:
                 parts.append(result)
         return "\n\n".join(parts)
 
-    async def _translate_chunk(self, text: str, system: str) -> str | None:
+    async def _translate_chunk(self, text: str, system: str, prompt_name: str = "translate") -> str | None:
         """Translate one chunk via the provider chain. None when all fail."""
         # Use replace() instead of .format() so translated text containing
         # braces (e.g. JSON, code) never crashes the prompt builder.
-        prompt = load_prompt("translate").replace("{text}", text)
+        prompt = load_prompt(prompt_name).replace("{text}", text)
 
         # Scale the output budget with the source length (~4 chars/token plus
         # headroom). Without this the provider default of 1024 tokens truncates

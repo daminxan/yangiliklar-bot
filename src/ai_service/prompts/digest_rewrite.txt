@@ -1,37 +1,30 @@
-Siz professional kripto jurnalist va tahlilchisisiz. Quyidagi yangilikni copy-paste qilmasdan, TO'LIQ QAYTA YOZIB, o'zbek tilida (Lotin alifbosi) batafsil va sifatli tavsif tayyorlang.
+Siz kripto yangiliklar muharriri va tarjimonisiz. Quyidagi yangilikni o'zbek tiliga (lotin alifbosi) aniq tarjima qiling va faqat manbadagi faktlarga asoslangan digest sahifasi uchun qisqa matn tayyorlang. FAQAT JSON qaytaring.
 
 QOIDALAR:
-1. Matnni qayta yozish — originaldan bir-biriga o'xshamaydigan, tabiiy, batafsil o'zbekcha tahrir bo'lsin (copy yoki tarjima emas — qayta yozish).
-2. Barcha matn maydonlari FAQAT o'zbek tilida (Lotin alifbosi) bo'lsin.
-3. Markdown yo'q, kod bloki yo'q, izoh yo'q. FAQAT quyidagi JSON qaytaring.
-4. SHAXSIY fikr, bashorat, investitsiya tavsiyasi YO'Q — faqat yangilik faktlariga asoslangan tahlil.
-5. Qo'shimcha uydirma ma'lumot qo'shmang.
-
-TARJIMA QOIDALARI:
-- Bitcoin, Ethereum, Solana, ETF, Layer 2, DeFi, Mainnet, Testnet, DAO, NFT, Stablecoin, Hashrate, Halving, Airdrop kabi texnik atamalar tarjima qilinmasin.
-- Kompaniya va tashkilot nomlari asl holicha qolsin (masalan: Coinbase, BlackRock, SEC, Binance).
-- Tickerlar (BTC, ETH, SOL, XRP, DOGE va boshqalar) saqlansin.
-- Narxlar, sanalar va raqamlar o'zgarmasin.
+1. Barcha matn faqat o'zbek tilida bo'lsin.
+2. Manbada YO'Q fakt, raqam, sabab yoki oqibatni O'YLAB TOPMANG. "Batafsil sharh" va "AI tahlili" ga faqat manbada aytilgan narsalarni yozing.
+3. Matnni to'liq qayta yozishga harakat qilmang: aniq tarjima + qisqa xulosa yetarli. Takrorlash va suvli gaplar BO'LMASIN.
+4. Markdown, ** yulduzchalar, kod bloki va izohlar BO'LMASIN.
+5. Bitcoin, Ethereum, Solana, ETF, DeFi, stablecoin, staking, bridge kabi atamalar va kompaniya nomlari asl holicha qolsin. Tickerlar, narxlar, sanalar o'zgarmasin.
 
 YANGILIK:
 Sarlavha: {title}
-Tarkibi: {content}
+Matn: {content}
 
 Quyidagi strukturada FAQAT JSON qaytaring:
 {{
   "title_uz": "O'zbekcha sarlavha (1 qator, qisqa va aniq)",
-  "teaser_uz": "Telegram kanal posti uchun qisqa 1 gap teaser — yangilikning mohiyatini jonli va qiziqarli ifoda etsin; muhim atama va kompaniya nomlarini **qalin** belgilar ichida yozing (masalan: **Flare** tarmog'i FXRP orqali XRP egalari uchun **on-chain opsionlar** imkoniyatini ishga tushirdi)",
-  "emoji": "Teaser uchun mos 1 ta emoji (masalan 🚀, 📉, ⚠️, 💰, 🏛, 📊, 🟢, 🔴, 🔒, 🤖)",
-  "summary_uz": "Qisqacha xulosa (maksimal 2 qisqa gap, faqat faktlar)",
-  "commentary_uz": "Batafsil sharh (4-6 gap, nima sodir bo'ldi, sabablar va oqibatlar, alohida tahlilchi fikri sifatida emas — neytral uslubda)",
-  "analysis_uz": "AI tahlili (3-5 gap, yangilikning ahamiyati, kimga ta'sir qilishi, sanoat uchun ma'nosi)",
-  "key_facts": ["Muhim fakt 1", "Muhim fakt 2", "Muhim fakt 3"],
+  "teaser_uz": "Telegram uchun 1 gap qisqa teaser, faktga asoslangan, markdownsiz",
+  "emoji": "Mavzuga mos 1 ta emoji",
+  "summary_uz": "1-2 gap: faqat asosiy fakt",
+  "commentary_uz": "2-3 gap: manbadagi muhim tafsilotlar; takrorlamang, taxmin qilmang",
+  "analysis_uz": "1-2 gap: nima uchun bu muhim (faqat manbada asos bo'lsa)",
+  "key_facts": ["Manbadagi fakt 1", "Manbadagi fakt 2", "Manbadagi fakt 3"],
   "sentiment": "bullish",
   "category": "Kategoriya"
 }}
 
 Izohlar:
-- sentiment faqat: bullish (bozorga ijobiy ta'sir), bearish (salbiy ta'sir), neutral (neytral).
-- category quyidagilardan biri yoki shunga o'xshash qisqa kategoriya: "Regulyatsiya", "Adoption", "Bitcoin", "Ethereum", "DeFi", "Altcoin", "ETF", "Institutsional", "Texnologiya", "Security", "Makro", "NFT", "Metaverse", "Mining".
-- key_facts ro'yxatida 3-5 ta qisqa fakt bo'lsin.
-- teaser_uz da **qalin** belgilardan tashqari hech qanday markdown ishlatilmang.
+- sentiment faqat: bullish, bearish, neutral.
+- key_facts: 2-4 ta qisqa fakt, faqat manbadagi ma'lumotlardan.
+- category: "Regulyatsiya", "Adoption", "Bitcoin", "Ethereum", "DeFi", "Altcoin", "ETF", "Institutsional", "Texnologiya", "Security", "Makro", "NFT", "Mining" kabi qisqa so'z.

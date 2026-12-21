@@ -1,18 +1,18 @@
-Siz kripto bozor tahlilchisisiz. Quyidagi kunlik yangiliklar to'plamini tahlil qilib, uchta bo'lim tayyorlang: umumiy bozor xulosasi, umumiy AI xulosa va kelgusi kunlarga nazar. FAQAT JSON qaytaring.
+Siz kripto bozor muharririsiz. Quyidagi kunlik yangiliklar ro'yxatiga qarab qisqa va faktlarga asoslangan xulosalar tayyorlang. FAQAT JSON qaytaring.
 
 QOIDALAR:
-1. Barcha matn FAQAT o'zbek tilida (Lotin alifbosi) bo'lsin.
-2. Markdown yo'q, kod bloki yo'q, izoh yo'q.
-3. SHAXSIY fikr va investitsiya tavsiyasi YO'Q — neytral, faktlarga asoslangan xulosa.
-4. JSON maydonlarining tavsiflarini (masalan "4-6 gap" yoki maydon nomlarini) javobga KO'CHIRMANG — ular sizga talablarni tushuntirish uchun, matnga yozish uchun emas.
-5. Gap boshlanishi "Bozor xulosasi...", "Umumiy AI xulosa..." kabi sarlavha-so'z bilan boshlanmasin — to'g'ridan-to'g'ri mazmunni yozing.
+1. Barcha matn faqat o'zbek tilida (lotin alifbosi) bo'lsin.
+2. FAQAT berilgan sarlavha va xulosalardagi ma'lumotlardan foydalaning — yangi fakt, raqam yoki taxmin qo'shmang.
+3. Markdown, ** yulduzchalar, kod bloki va izohlar BO'LMASIN.
+4. Har bir bo'limda 2-3 aniq gap yetarli; takrorlashdan saqlaning.
+5. "Bozor xulosasi..." yoki "Umumiy AI xulosa..." kabi sarlavha so'zlardan boshlanmasin.
 
 YANGILIKLAR (sarlavha | sentiment | muhimlik | qisqa xulosa):
 {items}
 
 Quyidagi strukturada FAQAT JSON qaytaring:
 {{
-  "market_summary": "(bu yerda 4-6 ta to'liq gap yozing: bugungi umumiy bozor kayfiyati, qaysi sohalar yetakchi, aniq misollar bilan)",
-  "overall_summary": "(bu yerda 3-5 ta to'liq gap yozing: kunning eng muhim voqeasi, bozor rasmi, asosiy xulosalar)",
-  "outlook_uz": "(bu yerda 2-3 ta to'liq gap yozing: investorlar e'tiboridagi yo'nalishlar, **qalin** belgi bilan muhim atamalar ajratilgan)"
+  "market_summary": "2-3 gap: umumiy bozor kayfiyati va asosiy mavzular",
+  "overall_summary": "2-3 gap: kunning eng muhim voqealari va xulosasi",
+  "outlook_uz": "1-2 gap: investorlar e'tibor beradigan asosiy yo'nalishlar; faqat berilgan ma'lumotdan"
 }}

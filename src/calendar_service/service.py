@@ -14,6 +14,7 @@ is configured (English fallback otherwise).
 """
 
 import asyncio
+import html as html_lib
 import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from src.calendar_service.glossary import is_valid_translation, translate_title
 from src.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -126,27 +128,52 @@ class EconomicCalendarService:
     # ── Translation ───────────────────────────────────────────
 
     async def _translate_titles(self, titles: list[str]) -> dict[str, str]:
-        """Translate unique event titles to Uzbek (cached). English on failure."""
+        """Translate unique event titles to Uzbek (cached).
+
+        The fixed glossary handles the standard ForexFactory vocabulary
+        deterministically.  Only genuinely new titles reach the AI, and those
+        are translated one at a time so a free-tier 15 RPM limit cannot turn
+        into a burst of 503 responses.
+        """
         todo = [t for t in titles if t not in self._translation_cache]
         if not todo:
             return {t: self._translation_cache[t] for t in titles}
 
-        translator = await self._get_translator()
-        if translator is None:
-            return {}
+        # Fill in everything the glossary knows before touching the network.
+        unresolved: list[str] = []
+        for title in todo:
+            translated, resolved = translate_title(title)
+            if resolved:
+                self._translation_cache[title] = translated
+            else:
+                unresolved.append(title)
 
-        sem = asyncio.Semaphore(3)
+        if unresolved:
+            translator = await self._get_translator()
+            if translator is not None:
+                for title in unresolved:
+                    fallback, _ = translate_title(title)
+                    try:
+                        result = await translator.translate_to_uzbek(
+                            title, prompt_name="translate_calendar"
+                        )
+                        if result and is_valid_translation(title, result):
+                            self._translation_cache[title] = result.strip()
+                        else:
+                            logger.warning(
+                                "Calendar title translation rejected (%s): %r",
+                                title[:50], (result or "")[:80],
+                            )
+                            self._translation_cache[title] = fallback or title
+                    except Exception as e:
+                        logger.warning("Calendar title translation failed (%s): %s", title[:40], e)
+                        self._translation_cache[title] = fallback or title
+                    await asyncio.sleep(0.4)
+            else:
+                for title in unresolved:
+                    fallback, _ = translate_title(title)
+                    self._translation_cache[title] = fallback or title
 
-        async def one(title: str) -> None:
-            async with sem:
-                try:
-                    result = await translator.translate_to_uzbek(title)
-                    self._translation_cache[title] = result or title
-                except Exception as e:
-                    logger.warning("Calendar title translation failed (%s): %s", title[:40], e)
-                    self._translation_cache[title] = title
-
-        await asyncio.gather(*(one(t) for t in todo))
         return {t: self._translation_cache[t] for t in titles}
 
     async def _get_translator(self):
@@ -177,12 +204,13 @@ class EconomicCalendarService:
         flag, country = _COUNTRIES.get(
             (ev.get("country") or "").upper(), ("🌐", (ev.get("country") or "?").upper())
         )
-        parts = [f"{flag} <b>{country}</b> — {translated_title}"]
+        safe_title = html_lib.escape(str(translated_title or ""), quote=False)
+        parts = [f"{flag} <b>{country}</b> — {safe_title}"]
         extras = []
         if ev.get("forecast"):
-            extras.append(f"kutilmoqda: {ev['forecast']}")
+            extras.append(f"kutilmoqda: {html_lib.escape(str(ev['forecast']), quote=False)}")
         if ev.get("previous"):
-            extras.append(f"oldingi: {ev['previous']}")
+            extras.append(f"oldingi: {html_lib.escape(str(ev['previous']), quote=False)}")
         line = f"{parts[0]} — <b>{self._fmt_hm(ev['_when'])}</b>"
         if extras:
             line += f" ({', '.join(extras)})"
@@ -257,7 +285,10 @@ class EconomicCalendarService:
 
         if high_impact:
             highlights = ", ".join(
-                translations.get(e.get("title", ""), e.get("title", ""))
+                html_lib.escape(
+                    str(translations.get(e.get("title", ""), e.get("title", ""))),
+                    quote=False,
+                )
                 for e in high_impact[:8]
             )
             blocks.append(f"🔥 <b>Kripto bozori uchun eng muhimi:</b> {highlights}")
