@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.core.config import settings
@@ -16,8 +16,23 @@ _engine_kwargs = {
 if settings.is_postgres:
     _engine_kwargs["pool_size"] = 10
     _engine_kwargs["pool_pre_ping"] = True
+elif settings.is_sqlite:
+    # Longer busy timeout so concurrent scheduler jobs wait instead of
+    # failing with "database is locked".
+    _engine_kwargs["connect_args"] = {"timeout": 15}
 
 engine = create_async_engine(settings.database_url, **_engine_kwargs)
+
+if settings.is_sqlite:
+    @event.listens_for(engine.sync_engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+            cursor.execute("PRAGMA busy_timeout=15000")
+        finally:
+            cursor.close()
 
 # Session factory
 async_session_factory = async_sessionmaker(
