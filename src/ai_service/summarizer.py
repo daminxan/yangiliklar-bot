@@ -21,6 +21,15 @@ logger = logging.getLogger(__name__)
 # minimum spacing between request start times.
 _OPENROUTER_PACE_LOCK = asyncio.Lock()
 _MISTRAL_PACE_LOCK = asyncio.Lock()
+_GROQ_PACE_LOCK = asyncio.Lock()
+_GEMINI_PACE_LOCK = asyncio.Lock()
+
+# Some free/edge-fronted APIs (Groq, Gemini) reject non-browser user agents
+# with Cloudflare error 1010; send a normal browser UA on every request.
+_BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+)
 
 # OpenRouter key pool (round-robin across free accounts, 50 req/day each).
 _OPENROUTER_KEY_LOCK = asyncio.Lock()
@@ -709,6 +718,129 @@ class MistralProvider(BaseAIProvider):
         # across instances via the module lock) and keep a polite gap.
         async with _MISTRAL_PACE_LOCK:
             await asyncio.sleep(2.0)
+
+
+class GroqProvider(BaseAIProvider):
+    """Groq cloud API provider (OpenAI-compatible, fast free tier)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._api_base = settings.groq_api_base
+        self._api_key = settings.groq_api_key
+        models = [m.strip() for m in (settings.groq_models or "").split(",") if m.strip()]
+        if models:
+            self.model = models[0]
+
+    @property
+    def api_base(self) -> str:
+        return self._api_base
+
+    @property
+    def api_key(self) -> str:
+        return self._api_key
+
+    def _extra_headers(self) -> dict[str, str]:
+        return {"User-Agent": _BROWSER_UA, "Accept": "application/json"}
+
+    async def _before_request(self) -> None:
+        # Groq free tier allows ~30 RPM per model — keep a small polite gap.
+        async with _GROQ_PACE_LOCK:
+            await asyncio.sleep(0.4)
+
+
+class GeminiProvider(BaseAIProvider):
+    """Google Gemini provider using the native generateContent API."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._api_base = settings.gemini_api_base.rstrip("/")
+        self._api_key = settings.gemini_api_key
+        models = [m.strip() for m in (settings.gemini_models or "").split(",") if m.strip()]
+        if models:
+            self.model = models[0]
+        self.timeout = max(settings.request_timeout, 90)
+
+    @property
+    def api_base(self) -> str:
+        return self._api_base
+
+    @property
+    def api_key(self) -> str:
+        return self._api_key
+
+    @staticmethod
+    def _extract_text(data: dict[str, Any]) -> str:
+        candidates = data.get("candidates") or []
+        if not candidates:
+            blocked = (data.get("promptFeedback") or {}).get("blockReason") or "empty"
+            raise ValueError(f"Gemini returned no candidates ({blocked})")
+        cand = candidates[0] or {}
+        parts = ((cand.get("content") or {}).get("parts") or [])
+        text = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
+        if not text.strip():
+            text = "".join(str(p.get("text") or "") for p in parts)
+        if not text.strip():
+            raise ValueError(f"Gemini empty response (finish={cand.get('finishReason')})")
+        return text
+
+    async def generate(  # type: ignore[override]
+        self,
+        prompt: str,
+        system: str | None = None,
+        max_tokens: int | None = None,
+        json_mode: bool = False,
+        temperature: float = 0.7,
+    ) -> str:
+        payload: dict[str, Any] = {
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "temperature": temperature,
+                "maxOutputTokens": max_tokens or 1024,
+                # Flash models otherwise spend most of the output budget on
+                # hidden chain-of-thought tokens, making replies slow/empty.
+                "thinkingConfig": {"thinkingBudget": 0},
+            },
+        }
+        if system:
+            payload["systemInstruction"] = {"parts": [{"text": system}]}
+        if json_mode:
+            payload["generationConfig"]["responseMimeType"] = "application/json"
+
+        url = f"{self._api_base}/models/{self.model}:generateContent"
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": _BROWSER_UA,
+            "Accept": "application/json",
+        }
+        async with _GEMINI_PACE_LOCK:
+            await asyncio.sleep(0.6)
+        async with httpx.AsyncClient(timeout=self.timeout) as client:
+            resp = None
+            for attempt in range(2):
+                resp = await client.post(
+                    url, params={"key": self._api_key}, headers=headers, json=payload
+                )
+                if resp.status_code in (429, 503) and attempt == 0:
+                    logger.warning("Gemini %s — retrying once after 3s", resp.status_code)
+                    await asyncio.sleep(3)
+                    continue
+                if (
+                    resp.status_code == 400
+                    and "thinking" in resp.text.lower()
+                    and "thinkingConfig" in payload["generationConfig"]
+                ):
+                    payload["generationConfig"].pop("thinkingConfig", None)
+                    continue
+                break
+            assert resp is not None
+            if resp.status_code >= 400:
+                logger.error(
+                    "AI HTTP error: %d %s - body: %s",
+                    resp.status_code, resp.reason_phrase, resp.text[:300],
+                )
+                resp.raise_for_status()
+            data = resp.json()
+            return self._strip_watermarks(self._extract_text(data))
 
 
 class MillionSeekProvider(BaseAIProvider):

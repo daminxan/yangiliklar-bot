@@ -7,6 +7,8 @@ from src.ai_service import model_health
 from src.ai_service.prompt_loader import load_prompt
 from src.ai_service.summarizer import (
     DashScopeProvider,
+    GeminiProvider,
+    GroqProvider,
     MillionSeekProvider,
     MistralProvider,
     OmniRouteProvider,
@@ -34,9 +36,13 @@ class TranslationService:
         # other provider with valid credentials. Providers without a key are
         # skipped, and duplicates are collapsed.
         names = [settings.effective_provider]
+        # Fast free-tier providers first (whichever is not the primary).
+        for candidate in ("gemini", "groq"):
+            if candidate not in names:
+                names.append(candidate)
         if settings.ai_backup_provider and settings.ai_backup_provider not in names:
             names.append(settings.ai_backup_provider)
-        for candidate in ("dashscope", "openrouter"):
+        for candidate in ("millionseek", "dashscope", "openrouter"):
             if candidate not in names:
                 names.append(candidate)
         # OmniRoute is self-hosted with optional auth — only auto-add it when
@@ -46,12 +52,6 @@ class TranslationService:
         # Mistral is the last-resort translator when the free quotas run out.
         if settings.mistral_api_key and "mistral" not in names:
             names.append("mistral")
-        # MillionSeek goes first when keyed: huge daily quota, so it should
-        # carry the bulk of the translation work.
-        if settings.millionseek_api_key and "millionseek" in names:
-            names.remove("millionseek")
-        if settings.millionseek_api_key:
-            names.insert(0, "millionseek")
 
         self.providers: list = []
         for name in names:
@@ -80,6 +80,14 @@ class TranslationService:
             if not settings.millionseek_api_key:
                 return None
             return MillionSeekProvider()
+        if provider_name == "groq":
+            if not settings.groq_api_key:
+                return None
+            return GroqProvider()
+        if provider_name == "gemini":
+            if not settings.gemini_api_key:
+                return None
+            return GeminiProvider()
         return None
 
     @staticmethod
@@ -110,6 +118,12 @@ class TranslationService:
         if isinstance(provider, MillionSeekProvider):
             models = [m.strip() for m in (settings.millionseek_models or "").split(",") if m.strip()]
             return models or ["deepseek-v4.1-flash-free"]
+        if isinstance(provider, GroqProvider):
+            models = [m.strip() for m in (settings.groq_models or "").split(",") if m.strip()]
+            return models or ["openai/gpt-oss-120b"]
+        if isinstance(provider, GeminiProvider):
+            models = [m.strip() for m in (settings.gemini_models or "").split(",") if m.strip()]
+            return models or ["gemini-3.1-flash-lite"]
         if isinstance(provider, OpenRouterProvider):
             # OpenRouter only accepts "vendor/model" slugs, so build its chain
             # from the dedicated free-model list (plus the backup model).

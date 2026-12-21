@@ -31,9 +31,13 @@ class DigestRewriter:
         # request timeout. This instance owns its provider, so we can safely
         # raise the limit without affecting the collection/analysis jobs.
         try:
-            self.ai_service.primary.timeout = max(self.ai_service.primary.timeout, 180)
-            if self.ai_service.backup is not None:
-                self.ai_service.backup.timeout = max(self.ai_service.backup.timeout, 180)
+            fallback_providers = [self.ai_service.backup]
+            fallback_providers += list(getattr(self.ai_service, "extra_providers", []) or [])
+            if getattr(self.ai_service, "tertiary", None) is not None:
+                fallback_providers.append(self.ai_service.tertiary)
+            for provider in fallback_providers:
+                if provider is not None:
+                    provider.timeout = max(provider.timeout, 180)
         except Exception:
             pass
 
@@ -137,11 +141,15 @@ class DigestRewriter:
         """
         models = list(self.ai_service.models)
         providers = [self.ai_service.primary]
-        if self.ai_service.backup is not None:
-            providers.append(self.ai_service.backup)
-        tertiary = getattr(self.ai_service, "tertiary", None)
-        if tertiary is not None:
-            providers.append(tertiary)
+        seen = {type(self.ai_service.primary)}
+        for provider in [
+            self.ai_service.backup,
+            *list(getattr(self.ai_service, "extra_providers", []) or []),
+            getattr(self.ai_service, "tertiary", None),
+        ]:
+            if provider is not None and type(provider) not in seen:
+                providers.append(provider)
+                seen.add(type(provider))
 
         for provider in providers:
             # Provider-aware model chain (OpenRouter slugs vs MillionSeek vs

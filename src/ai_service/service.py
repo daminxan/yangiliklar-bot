@@ -11,6 +11,8 @@ from src.ai_service.models import NewsAnalysis
 from src.ai_service.rate_limit import ModelDailyLimiter
 from src.ai_service.summarizer import (
     DashScopeProvider,
+    GeminiProvider,
+    GroqProvider,
     MillionSeekProvider,
     MistralProvider,
     OmniRouteProvider,
@@ -76,6 +78,10 @@ class AIService:
             self.primary = OpenRouterProvider()
         elif provider_name == "omniroute":
             self.primary = OmniRouteProvider()
+        elif provider_name == "groq":
+            self.primary = GroqProvider()
+        elif provider_name == "gemini":
+            self.primary = GeminiProvider()
         else:
             self.primary = DashScopeProvider()
 
@@ -90,11 +96,17 @@ class AIService:
                 self.backup = OpenRouterProvider()
             elif settings.ai_backup_provider == "omniroute":
                 self.backup = OmniRouteProvider()
+            elif settings.ai_backup_provider == "groq":
+                self.backup = GroqProvider()
+            elif settings.ai_backup_provider == "gemini":
+                self.backup = GeminiProvider()
             else:
                 self.backup = DashScopeProvider()
             # Only override the backup model when it is not a dedicated
-            # provider with its own model namespace (MillionSeek).
-            if settings.ai_model_backup and settings.ai_backup_provider != "millionseek":
+            # provider with its own model namespace.
+            if settings.ai_model_backup and settings.ai_backup_provider not in (
+                "millionseek", "groq", "gemini",
+            ):
                 self.backup.model = settings.ai_model_backup
         elif settings.dashscope_api_key and provider_name != "dashscope":
             self.backup = DashScopeProvider()
@@ -111,6 +123,24 @@ class AIService:
             if models:
                 self.tertiary.model = models[0]
             self._tertiary_models = models or ["mistral-small-latest"]
+
+        # Extra fallback providers — any other keyed service (e.g. Gemini or
+        # Groq when OpenRouter is the backup) tried before Mistral.
+        self.extra_providers: list = []
+        used_types = {type(self.primary)}
+        if self.backup is not None:
+            used_types.add(type(self.backup))
+        if self.tertiary is not None:
+            used_types.add(type(self.tertiary))
+        for cls, has_key in (
+            (GeminiProvider, bool(settings.gemini_api_key)),
+            (GroqProvider, bool(settings.groq_api_key)),
+            (OpenRouterProvider, bool(settings.openrouter_api_key)),
+            (MillionSeekProvider, bool(settings.millionseek_api_key)),
+        ):
+            if has_key and cls not in used_types:
+                self.extra_providers.append(cls())
+                used_types.add(cls)
 
         # Translator — always uses DashScope qwen-turbo for reliability
         self.translator = TranslationService() if settings.enable_translation else None
@@ -311,35 +341,26 @@ class AIService:
                 self._advance_rotation()
                 return analysis
 
-        # Step 3: Try backup provider (if configured) across its model chain
-        if self.backup:
-            for backup_model in self._backup_model_chain():
+        # Step 3: Try every fallback provider across its own model chain
+        for provider in self._fallback_providers():
+            for fallback_model in TranslationService._models_for(provider):
                 try:
-                    logger.info("Trying backup AI provider (%s)...", backup_model)
-                    self.backup.model = backup_model
-                    analysis = await self.backup.analyze_news(title, content)
+                    logger.info(
+                        "Trying fallback AI provider (%s, %s)...",
+                        type(provider).__name__, fallback_model,
+                    )
+                    provider.model = fallback_model
+                    analysis = await provider.analyze_news(title, content)
                     analysis = await self._post_process_analysis(analysis, title)
-                    model_health.record_success(backup_model)
+                    model_health.record_success(fallback_model)
                     self._advance_rotation()
                     return analysis
                 except Exception as e2:
-                    model_health.record_error(backup_model, str(e2))
-                    logger.error("Backup AI provider (%s) also failed: %s", backup_model, e2)
-
-        # Step 3b: Try the tertiary provider (Mistral) with its own model chain
-        if self.tertiary:
-            for model in getattr(self, "_tertiary_models", []) or [self.tertiary.model]:
-                try:
-                    logger.info("Trying tertiary AI provider (Mistral, %s)...", model)
-                    self.tertiary.model = model
-                    analysis = await self.tertiary.analyze_news(title, content)
-                    analysis = await self._post_process_analysis(analysis, title)
-                    model_health.record_success(model)
-                    self._advance_rotation()
-                    return analysis
-                except Exception as e3:
-                    model_health.record_error(model, str(e3))
-                    logger.error("Tertiary provider %s failed: %s", model, e3)
+                    model_health.record_error(fallback_model, str(e2))
+                    logger.error(
+                        "Fallback provider %s (%s) failed: %s",
+                        type(provider).__name__, fallback_model, e2,
+                    )
 
         # Step 4: Minimal analysis with translation fallback
         self._advance_rotation()
@@ -395,13 +416,12 @@ class AIService:
                     self._mark_quota_exhausted(try_model, cooldown=90)
                 logger.warning("Digest model %s failed: %s", try_model, err_str[:100])
 
-        # Backup provider — walk its model chain so one dead free model
-        # (e.g. an upstream-degraded OpenRouter endpoint) does not block it.
-        if self.backup:
-            for backup_model in self._backup_model_chain():
+        # Fallback providers — walk each provider's model chain.
+        for provider in self._fallback_providers():
+            for backup_model in TranslationService._models_for(provider):
                 try:
-                    self.backup.model = backup_model
-                    digest_items = await self.backup.generate_digest(news_items)
+                    provider.model = backup_model
+                    digest_items = await provider.generate_digest(news_items)
                     if self.translator:
                         for item in digest_items:
                             text = item.get("text") or ""
@@ -409,9 +429,22 @@ class AIService:
                                 item["text"] = await self.translator.translate_to_uzbek(text)
                     return digest_items
                 except Exception as e2:
-                    logger.error("Backup digest (%s) also failed: %s", backup_model, e2)
+                    logger.error(
+                        "Fallback digest %s (%s) failed: %s",
+                        type(provider).__name__, backup_model, e2,
+                    )
 
         return []
+
+    def _fallback_providers(self) -> list:
+        """Fallback providers in order: backup → extra providers → Mistral."""
+        providers: list = []
+        seen = {type(self.primary)}
+        for provider in [self.backup, *getattr(self, "extra_providers", []), self.tertiary]:
+            if provider is not None and type(provider) not in seen:
+                providers.append(provider)
+                seen.add(type(provider))
+        return providers
 
     def _backup_model_chain(self) -> list[str]:
         """Model chain for the configured backup provider."""

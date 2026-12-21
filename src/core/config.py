@@ -117,6 +117,28 @@ class Settings(BaseSettings):
         description="Comma-separated list of free models",
     )
 
+    # Groq (OpenAI-compatible, fast free tier)
+    groq_api_key: str = Field("", description="Groq API key (empty = disabled)")
+    groq_api_base: str = Field(
+        "https://api.groq.com/openai/v1",
+        description="Groq API base URL",
+    )
+    groq_models: str = Field(
+        "openai/gpt-oss-120b,qwen/qwen3.8-27b",
+        description="Comma-separated Groq chat models",
+    )
+
+    # Google Gemini (native generateContent API, free tier)
+    gemini_api_key: str = Field("", description="Google Gemini API key (empty = disabled)")
+    gemini_api_base: str = Field(
+        "https://generativelanguage.googleapis.com/v1beta",
+        description="Gemini API base URL",
+    )
+    gemini_models: str = Field(
+        "gemini-3.1-flash-lite,gemini-3.8-flash",
+        description="Comma-separated Gemini models",
+    )
+
     # Mistral La Plateforme (OpenAI-compatible, free "Experiment" tier)
     mistral_api_key: str = Field("", description="Mistral API key (empty = disabled)")
     mistral_api_base: str = Field(
@@ -297,6 +319,24 @@ class Settings(BaseSettings):
                 return "dashscope"
         if self.ai_provider == "millionseek" and not self.millionseek_api_key:
             # Key missing — fall back so a stale env var can't break the bot
+            if self.groq_api_key:
+                return "groq"
+            if self.gemini_api_key:
+                return "gemini"
+            if self.openrouter_api_key:
+                return "openrouter"
+            if self.dashscope_api_key:
+                return "dashscope"
+        if self.ai_provider == "groq" and not self.groq_api_key:
+            if self.gemini_api_key:
+                return "gemini"
+            if self.openrouter_api_key:
+                return "openrouter"
+            if self.dashscope_api_key:
+                return "dashscope"
+        if self.ai_provider == "gemini" and not self.gemini_api_key:
+            if self.groq_api_key:
+                return "groq"
             if self.openrouter_api_key:
                 return "openrouter"
             if self.dashscope_api_key:
@@ -313,6 +353,12 @@ class Settings(BaseSettings):
         if self.effective_provider == "millionseek":
             models = [m.strip() for m in (self.millionseek_models or "").split(",") if m.strip()]
             return models or ["deepseek-v4.1-flash-free"]
+        if self.effective_provider == "groq":
+            models = [m.strip() for m in (self.groq_models or "").split(",") if m.strip()]
+            return models or ["openai/gpt-oss-120b"]
+        if self.effective_provider == "gemini":
+            models = [m.strip() for m in (self.gemini_models or "").split(",") if m.strip()]
+            return models or ["gemini-3.1-flash-lite"]
         if self.effective_provider == "dashscope" and self.ai_provider != "dashscope":
             legacy, _ = self._rotation_shape
             models = self.ai_models_list
