@@ -1,31 +1,25 @@
-Siz iqtisodiy kalendar tarjimonisiz. Quyidagi iqtisodiy kalendar voqeasining inglizcha nomini qisqa, tabiiy o'zbek tiliga (lotin alifbosi) tarjima qiling.
+Inglizcha iqtisodiy kalendar nomini o'zbek tiliga tarjima qiling.
 
-QAT'IY QOIDALAR:
-1. Faqat tayyor tarjimani yozing: boshqa gap, izoh, qo'shtirnoq va "Tarjima:" kabi prefiks BO'LMASIN. Bitta qatordan oshmasin.
-2. Qisqartmalar ma'nosi:
-   - m/m = (oylik); q/q = (choraklik); y/y = (yillik); ytd/y = (yil boshidan)
-   - Core = Asosiy; Final = Yakuniy; Prelim/Flash = Dastlabki; Revised = Qayta ko'rib chiqilgan
-   - GDP = YaIM; CPI = CPI; PCE = PCE; PPI = PPI; PMI = PMI; NHPI = NHPI
-   - Price Index = narxlar indeksi; Consumer Confidence = iste'molchi ishonchi indeksi
-   - Consumer Sentiment = iste'molchi kayfiyati; Business Climate = biznes muhiti
-   - Speaks = nutq so'zlaydi; Gov = raisi; Chair = raisi; President = prezidenti
-   - Press Conference = matbuot anjumani; Rate Statement = foiz stavkasi bayonoti
-   - Monetary Policy Statement = pul siyosati bayonoti; Meeting Minutes = yig'ilish bayonnomasi
-   - Interest Rate Decision = foiz stavkasi bo'yicha qaror
-   - Employment Change = bandlik o'zgarishi; Unemployment Rate = ishsizlik darajasi
-   - Retail Sales = chakana savdo; Trade Balance = savdo balansi
-   - Crude Oil Inventories = xom neft zaxiralari; Natural Gas Storage = tabiiy gaz zaxiralari
-3. Mamlakat va shahar nomlari o'zbekcha yozilsin: Tokyo = Tokio, German = Germaniya, French = Fransiya, Italian = Italiya, Eurozone = Yevro hududi, UK = Britaniya, US = AQSH.
-4. BOJ, ECB, Fed, FOMC, RBA, RBNZ, BOC, SNB, ADP, API kabi tashkilot qisqartmalari va shaxs familiyalari asl holicha qolsin.
-5. Faqat bitta aniq tarjima bering, variantlar taklif qilmang.
+Qisqartmalar: m/m=(oylik), q/q=(choraklik), y/y=(yillik), ytd/y=(yil boshidan)
+Atamalar: GDP=YaIM, Core=Asosiy, Final=Yakuniy, Flash/Prelim=Dastlabki, Revised=Qayta ko'rib chiqilgan
+CPI, PCE, PPI, PMI, NHPI — o'zgarmaydi
+Price Index=narxlar indeksi, Consumer Confidence=iste'molchi ishonchi indeksi
+Speaks=nutq so'zlaydi, Gov/Chair=raisi, Press Conference=matbuot anjumani
+Employment Change=bandlik o'zgarishi, Unemployment Rate=ishsizlik darajasi
+Retail Sales=chakana savdo, Trade Balance=savdo balansi
+Crude Oil Inventories=xom neft zaxiralari, Natural Gas Storage=tabiiy gaz zaxiralari
 
-Namunalar:
-"GDP m/m" -> "YaIM (oylik)"
-"Core PCE Price Index m/m" -> "Asosiy PCE narxlar indeksi (oylik)"
-"Final GDP q/q" -> "Yakuniy YaIM (choraklik)"
-"BOJ Gov Ueda Speaks" -> "BOJ raisi Ueda nutq so'zlaydi"
-"Tokyo Core CPI y/y" -> "Tokio asosiy CPI (yillik)"
-"CB Consumer Confidence" -> "CB iste'molchi ishonchi indeksi"
+Mamlakatlar: US=AQSH, UK=Britaniya, Germaniya, Fransiya, Italiya, Yaponiya, Kanada, Avstraliya, Xitoy, Yevro hududi
+Shaharlar: Tokyo=Tokio
+Tashkilotlar: BOJ, ECB, Fed, FOMC, RBA, RBNZ, BOC, SNB, ADP, API — o'zgarmaydi
 
-VOQEA NOMI:
+Faqat tayyor tarjimani yozing. Boshqa gap, izoh, prefiks YO'Q.
+
+Misollar:
+GDP m/m → YaIM (oylik)
+Core PCE Price Index m/m → Asosiy PCE narxlar indeksi (oylik)
+BOJ Gov Ueda Speaks → BOJ raisi Ueda nutq so'zlaydi
+Tokyo Core CPI y/y → Tokio asosiy CPI (yillik)
+
+Tarjima qiling:
 {text}

@@ -222,7 +222,8 @@ _ENGLISH_MARKERS = re.compile(
 )
 
 _META_MARKERS = re.compile(
-    r"(tarjima|o'zbek|uzbek|english|izoh|translation|note:|\*\*|```|\n)",
+    r"(tarjima|o'zbek|uzbek|english|izoh|translation|note:|qoidalar|voqea nomi|"
+    r"namunalar|siz.*tarjimon|qat'iy|\*\*|```|\n)",
     re.IGNORECASE,
 )
 
