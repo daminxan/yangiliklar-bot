@@ -16,6 +16,7 @@ is configured (English fallback otherwise).
 import asyncio
 import html as html_lib
 import logging
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -51,14 +52,31 @@ _COUNTRIES = {
     "NZD": ("🇳🇿", "Yangi Zelandiya"),
     "CNY": ("🇨🇳", "Xitoy"),
     "RUB": ("🇷🇺", "Rossiya"),
+    "UZS": ("🇺🇿", "O'zbekiston"),
     "ALL": ("🌐", "Global"),
 }
 
 _IMPACT_RANK = {"low": 0, "medium": 1, "high": 2}
+_IMPACT_EMOJI = {"high": "🔴", "medium": "🟠", "low": "⚪", "holiday": "🏖"}
+
+_CBU_API_BASE = "https://cbu.uz"
+_CBU_USD_URL = f"{_CBU_API_BASE}/uz/arkhiv-kursov-valyut/json/USD/"
 
 
 def _impact_rank(impact: str) -> int:
     return _IMPACT_RANK.get((impact or "").strip().lower(), 0)
+
+
+def _fmt_decimal(value: str | None) -> str:
+    """Format a provider number like ``12118.67`` as ``12 118,67``."""
+    raw = str(value or "").strip().replace(" ", "").replace(",", "")
+    if not raw:
+        return ""
+    try:
+        number = float(raw)
+    except ValueError:
+        return str(value or "").strip()
+    return f"{number:,.2f}".replace(",", " ").replace(".", ",")
 
 
 class EconomicCalendarService:
@@ -90,7 +108,12 @@ class EconomicCalendarService:
         return events
 
     def _filter_events(self, events: list[dict]) -> list[dict]:
-        """Keep only events meeting the minimum impact, with a parseable date."""
+        """Keep only events meeting the minimum impact, with a parseable date.
+
+        Bank holidays are always kept regardless of impact: they close markets
+        and matter for traders even though ForexFactory ranks them as
+        ``Holiday`` (below Low).
+        """
         min_rank = _impact_rank(settings.calendar_min_impact)
         kept: list[dict] = []
         for ev in events:
@@ -98,7 +121,8 @@ class EconomicCalendarService:
                 when = datetime.fromisoformat(ev["date"])
             except Exception:
                 continue
-            if _impact_rank(ev.get("impact", "")) < min_rank:
+            impact = (ev.get("impact") or "").strip().lower()
+            if impact != "holiday" and _impact_rank(impact) < min_rank:
                 continue
             kept.append({**ev, "_when": when.astimezone(LOCAL_TZ)})
         kept.sort(key=lambda e: e["_when"])
@@ -106,21 +130,30 @@ class EconomicCalendarService:
         return kept
 
     def _filter_upcoming_week(self, events: list[dict], *, now: datetime | None = None) -> list[dict]:
-        """Keep only events in the upcoming Mon–Sun window relative to ``now``.
+        """Keep events in the most relevant Mon–Sun window relative to ``now``.
 
-        The Sunday-evening post must show NEXT week, but the ForexFactory
-        ``thisweek`` feed may still contain the ending week for part of the
-        weekend — filtering by window makes that flip harmless.
+        The Sunday-evening post shows NEXT week, but a post sent on a weekday
+        (or a manually triggered one) must show the CURRENT week while it still
+        has upcoming events.  Weekends always flip to next week, and the feed's
+        rolling window makes the choice harmless either way.
         """
         ref = now or datetime.now(LOCAL_TZ)
-        days_ahead = (7 - ref.weekday()) % 7 or 7  # next Monday (tomorrow on Sunday)
-        week_start = (ref + timedelta(days=days_ahead)).replace(
-            hour=0, minute=0, second=0, microsecond=0
+        current_start = ref.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(
+            days=ref.weekday()
         )
+        current_end = current_start + timedelta(days=7)
+
+        has_upcoming_this_week = any(
+            current_start <= e["_when"] < current_end and e["_when"] >= ref for e in events
+        )
+        if ref.weekday() >= 5 or not has_upcoming_this_week:
+            week_start = current_end
+        else:
+            week_start = current_start
         week_end = week_start + timedelta(days=7)
         kept = [e for e in events if week_start <= e["_when"] < week_end]
         logger.info(
-            "Calendar: %d events in upcoming week %s..%s",
+            "Calendar: %d events in week %s..%s",
             len(kept), week_start.date(), (week_end - timedelta(days=1)).date(),
         )
         return kept
@@ -194,6 +227,85 @@ class EconomicCalendarService:
             self._translator = False
             return None
 
+    # ── Uzbekistan macro indicators ──────────────────────────
+
+    async def fetch_uzbekistan_indicators(self) -> dict:
+        """Fetch Uzbekistan macro indicators from the Central Bank (cbu.uz).
+
+        Returns a dict with whichever keys could be fetched: ``usd_rate``,
+        ``usd_diff``, ``usd_date``, ``policy_rate``, ``policy_rate_date``,
+        ``inflation``, ``inflation_target``. A failed request is logged and
+        only omits that indicator, so the calendar keeps working.
+        """
+        data: dict[str, str] = {}
+        headers = {"User-Agent": "Mozilla/5.0 (compatible; CryptoNewsBot/1.0)"}
+        async with httpx.AsyncClient(timeout=15, headers=headers, follow_redirects=True) as client:
+            try:
+                resp = await client.get(_CBU_USD_URL)
+                resp.raise_for_status()
+                rows = resp.json()
+                if rows:
+                    row = rows[0]
+                    data["usd_rate"] = str(row.get("Rate") or "")
+                    data["usd_diff"] = str(row.get("Diff") or "")
+                    data["usd_date"] = str(row.get("Date") or "")
+            except Exception as e:
+                logger.warning("Uzbekistan USD rate fetch failed: %s", e)
+
+            try:
+                resp = await client.get(f"{_CBU_API_BASE}/uz/")
+                resp.raise_for_status()
+                text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", resp.text))
+                m = re.search(
+                    r"Asosiy stavka\s*([\d.,]+%)[\s\S]{0,60}?(\d{2}\.\d{2}\.\d{4})",
+                    text,
+                )
+                if m:
+                    data["policy_rate"] = m.group(1)
+                    data["policy_rate_date"] = m.group(2)
+                m = re.search(r"Yillik inflyatsiya\s*([\d.,]+%)", text)
+                if m:
+                    data["inflation"] = m.group(1)
+                m = re.search(r"Inflyatsion target\s*([\d.,]+%)", text)
+                if m:
+                    data["inflation_target"] = m.group(1)
+            except Exception as e:
+                logger.warning("Uzbekistan CBU indicators fetch failed: %s", e)
+
+        logger.info("Calendar: Uzbekistan indicators: %s", data)
+        return data
+
+    def _uzbekistan_block(self, data: dict) -> str:
+        """Format Uzbekistan macro indicators as an HTML block ('' if empty)."""
+        if not data:
+            return ""
+        lines = ["🇺🇿 <b>O'zbekiston iqtisodiyoti</b>"]
+
+        rate = _fmt_decimal(data.get("usd_rate"))
+        if rate:
+            line = f"💵 1 USD = <b>{rate} so'm</b>"
+            if data.get("usd_date"):
+                line += f" (CBU, {html_lib.escape(data['usd_date'], quote=False)})"
+            diff = _fmt_decimal(data.get("usd_diff"))
+            if diff:
+                sign = "−" if diff.startswith("-") else "+"
+                line += f" · {sign}{diff.lstrip('-+')}"
+            lines.append(line)
+
+        if data.get("policy_rate"):
+            line = f"🏦 Asosiy stavka: <b>{html_lib.escape(data['policy_rate'], quote=False)}</b>"
+            if data.get("policy_rate_date"):
+                line += f" ({html_lib.escape(data['policy_rate_date'], quote=False)} dan)"
+            lines.append(line)
+
+        if data.get("inflation"):
+            line = f"📈 Yillik inflyatsiya: <b>{html_lib.escape(data['inflation'], quote=False)}</b>"
+            if data.get("inflation_target"):
+                line += f" · maqsad {html_lib.escape(data['inflation_target'], quote=False)}"
+            lines.append(line)
+
+        return "\n".join(lines) if len(lines) > 1 else ""
+
     # ── Formatting ────────────────────────────────────────────
 
     @staticmethod
@@ -205,24 +317,50 @@ class EconomicCalendarService:
             (ev.get("country") or "").upper(), ("🌐", (ev.get("country") or "?").upper())
         )
         safe_title = html_lib.escape(str(translated_title or ""), quote=False)
-        parts = [f"{flag} <b>{country}</b> — {safe_title}"]
+        marker = _IMPACT_EMOJI.get((ev.get("impact") or "").strip().lower(), "")
+        title_part = f"{marker} {safe_title}".strip()
         extras = []
         if ev.get("forecast"):
             extras.append(f"kutilmoqda: {html_lib.escape(str(ev['forecast']), quote=False)}")
         if ev.get("previous"):
             extras.append(f"oldingi: {html_lib.escape(str(ev['previous']), quote=False)}")
-        line = f"{parts[0]} — <b>{self._fmt_hm(ev['_when'])}</b>"
+        line = f"{flag} <b>{country}</b> — {title_part} — <b>{self._fmt_hm(ev['_when'])}</b>"
         if extras:
             line += f" ({', '.join(extras)})"
         return line
 
-    def _day_header(self, when: datetime) -> str:
+    @staticmethod
+    def _holiday_country(ev: dict) -> str:
+        """Best country label for a bank-holiday event.
+
+        ForexFactory reports ``country`` as the currency (EUR for German and
+        French holidays alike), so the title prefix wins when present.
+        """
+        title = (ev.get("title") or "").lower()
+        for marker, name in (
+            ("german", "Germaniya"),
+            ("french", "Fransiya"),
+            ("italian", "Italiya"),
+            ("spanish", "Ispaniya"),
+            ("uk", "Britaniya"),
+            ("swiss", "Shveysariya"),
+        ):
+            if marker in title:
+                return name
+        _, country = _COUNTRIES.get(
+            (ev.get("country") or "").upper(), ("🌐", (ev.get("country") or "?").upper())
+        )
+        return country
+
+    def _day_header(self, when: datetime, count: int = 0) -> str:
         weekday = _UZ_WEEKDAYS[when.weekday()]
-        return f"<b>{weekday}, {when.day} {_UZ_MONTHS[when.month - 1]}</b>"
+        suffix = f" · {count} ta voqea" if count else ""
+        return f"<b>{weekday}, {when.day} {_UZ_MONTHS[when.month - 1]}</b>{suffix}"
 
     def _header(self, events: list[dict]) -> str:
-        first_day = min(e["_when"] for e in events)
-        last_day = max(e["_when"] for e in events)
+        first_event = min(e["_when"] for e in events)
+        first_day = first_event - timedelta(days=first_event.weekday())
+        last_day = first_day + timedelta(days=6)
         if first_day.year == last_day.year:
             range_str = (
                 f"{first_day.day}–{last_day.day} {_UZ_MONTHS[first_day.month - 1].upper()} {first_day.year}"
@@ -254,19 +392,29 @@ class EconomicCalendarService:
 
     # ── Public API ────────────────────────────────────────────
 
-    async def build_weekly_message(self) -> list[str]:
-        """Build one or more HTML-formatted channel posts for next week's calendar."""
+    async def build_weekly_message(self, now: datetime | None = None) -> list[str]:
+        """Build one or more HTML-formatted channel posts for the weekly calendar."""
         raw = await self.fetch_events()
-        events = self._filter_events(raw)
-        if not events:
+        filtered = self._filter_events(raw)
+        if not filtered:
             logger.warning("Calendar: no events match the impact filter — nothing to send")
             return []
-        events = self._filter_upcoming_week(events)
-        if not events:
-            logger.warning("Calendar: feed does not contain next week yet — nothing to send")
+        week_events = self._filter_upcoming_week(filtered, now=now)
+        if not week_events:
+            logger.warning("Calendar: feed does not contain the selected week yet — nothing to send")
             return []
 
-        translations = await self._translate_titles([e.get("title", "") for e in events])
+        holidays = [
+            e for e in week_events if (e.get("impact") or "").strip().lower() == "holiday"
+        ]
+        events = [
+            e for e in week_events if (e.get("impact") or "").strip().lower() != "holiday"
+        ]
+
+        translations = await self._translate_titles(
+            [e.get("title", "") for e in events + holidays]
+        )
+        uz_indicators = await self.fetch_uzbekistan_indicators()
 
         by_day: dict[str, list[dict]] = defaultdict(list)
         for ev in events:
@@ -274,23 +422,43 @@ class EconomicCalendarService:
 
         high_impact = [e for e in events if _impact_rank(e.get("impact", "")) >= 2]
 
-        blocks = [self._header(events)]
+        blocks = [self._header(events or holidays)]
+        summary = f"📊 <b>{len(events)} ta muhim voqea</b>"
+        if high_impact:
+            summary += f" · 🔴 <b>{len(high_impact)} tasi yuqori muhimlik</b>"
+        blocks.append(summary)
+
         for day_key in sorted(by_day):
             day_events = by_day[day_key]
-            blocks.append(self._day_header(day_events[0]["_when"]))
+            blocks.append(self._day_header(day_events[0]["_when"], count=len(day_events)))
             for ev in day_events:
                 title = ev.get("title", "")
                 translated = translations.get(title, title)
                 blocks.append(self._format_event_line(ev, translated))
 
         if high_impact:
-            highlights = ", ".join(
-                html_lib.escape(
-                    str(translations.get(e.get("title", ""), e.get("title", ""))),
-                    quote=False,
-                )
+            highlights = " · ".join(
+                f"🔴 {html_lib.escape(str(translations.get(e.get('title', ''), e.get('title', ''))), quote=False)}"
                 for e in high_impact[:8]
             )
-            blocks.append(f"🔥 <b>Kripto bozori uchun eng muhimi:</b> {highlights}")
+            blocks.append(f"🔥 <b>Kripto bozori uchun eng muhimi:</b>\n{highlights}")
+
+        if holidays:
+            grouped: dict[str, list[str]] = defaultdict(list)
+            for ev in holidays:
+                day = ev["_when"].strftime("%d.%m")
+                country = self._holiday_country(ev)
+                if country not in grouped[day]:
+                    grouped[day].append(country)
+            holiday_text = "; ".join(
+                f"{day} — {', '.join(countries)}" for day, countries in sorted(grouped.items())
+            )
+            blocks.append(
+                f"🏖 <b>Dam olish kunlari (bank bayramlari):</b> {html_lib.escape(holiday_text, quote=False)}"
+            )
+
+        uz_block = self._uzbekistan_block(uz_indicators)
+        if uz_block:
+            blocks.append(uz_block)
 
         return self._split_message(blocks)
