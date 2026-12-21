@@ -22,6 +22,31 @@ logger = logging.getLogger(__name__)
 _OPENROUTER_PACE_LOCK = asyncio.Lock()
 _MISTRAL_PACE_LOCK = asyncio.Lock()
 
+# OpenRouter key pool (round-robin across free accounts, 50 req/day each).
+_OPENROUTER_KEY_LOCK = asyncio.Lock()
+_OPENROUTER_KEY_CURSOR = 0
+_OPENROUTER_KEY_COOLDOWN: dict[str, float] = {}
+
+
+def _openrouter_keys() -> list[str]:
+    """All configured OpenRouter keys (primary first, duplicates removed)."""
+    raw = ",".join(
+        part
+        for part in (settings.openrouter_api_key, settings.openrouter_api_keys)
+        if part
+    )
+    keys: list[str] = []
+    for part in raw.split(","):
+        key = part.strip()
+        if key and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def _seconds_until_utc_midnight() -> float:
+    """Seconds until the next UTC midnight (OpenRouter daily quota reset)."""
+    return 86400 - (time.time() % 86400) + 60
+
 # Valid sentiment values
 _VALID_SENTIMENTS = {"bullish", "bearish", "neutral"}
 
@@ -448,7 +473,13 @@ class DashScopeProvider(BaseAIProvider):
 
 
 class OpenRouterProvider(BaseAIProvider):
-    """OpenRouter AI provider with free models."""
+    """OpenRouter AI provider with free models.
+
+    Supports a pool of free accounts (``OPENROUTER_API_KEYS``): requests are
+    round-robined across keys and a key that hits its daily quota is cooled
+    until the next UTC midnight, so the 50 req/day per-account cap no longer
+    stalls the bot.
+    """
 
     def __init__(self) -> None:
         super().__init__()
@@ -470,6 +501,110 @@ class OpenRouterProvider(BaseAIProvider):
         # Respect OpenRouter free-tier rate limits (~20 RPM) across all jobs
         async with _OPENROUTER_PACE_LOCK:
             await asyncio.sleep(3)
+
+    @staticmethod
+    async def _acquire_key(keys: list[str]) -> str:
+        """Pick the next key whose cooldown has expired (round-robin)."""
+        global _OPENROUTER_KEY_CURSOR
+        async with _OPENROUTER_KEY_LOCK:
+            now = time.time()
+            count = len(keys)
+            for offset in range(count):
+                idx = (_OPENROUTER_KEY_CURSOR + offset) % count
+                key = keys[idx]
+                if _OPENROUTER_KEY_COOLDOWN.get(key, 0) <= now:
+                    # Advance past the picked key and try to spread load.
+                    _OPENROUTER_KEY_CURSOR = (idx + 1) % count
+                    return key
+        raise RuntimeError("All OpenRouter keys are cooling down (daily quota reached)")
+
+    @staticmethod
+    def _is_key_failure(exc: Exception) -> tuple[bool, float]:
+        """Return (should_cool_key, cooldown_seconds) for an exception.
+
+        A 401/402/403 or a 429 whose body reports an account-level quota is a
+        key problem — rotate to the next key. Upstream/model 429s are not the
+        key's fault and are left to the model fallback chain.
+        """
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        body = ""
+        response = getattr(exc, "response", None)
+        if response is not None:
+            try:
+                body = (response.text or "").lower()
+            except Exception:
+                body = ""
+        text = (body or str(exc).lower())
+        if status in (401, 402):
+            return True, _seconds_until_utc_midnight()
+        if status == 403 and any(
+            marker in text
+            for marker in ("quota", "exhaust", "limit", "invalid", "key", "credit")
+        ):
+            return True, _seconds_until_utc_midnight()
+        if status == 429:
+            if "provider returned error" in text or "upstream" in text:
+                return False, 0.0
+            if any(
+                marker in text
+                for marker in (
+                    "free-models-per-day",
+                    "free model",
+                    "daily",
+                    "quota",
+                    "credit",
+                    "add 10 credits",
+                )
+            ):
+                return True, _seconds_until_utc_midnight()
+            # Generic per-key rate limit — short cooldown, try another key.
+            return True, 90.0
+        return False, 0.0
+
+    async def generate(  # type: ignore[override]
+        self,
+        prompt: str,
+        system: str | None = None,
+        max_tokens: int | None = None,
+        json_mode: bool = False,
+        temperature: float = 0.7,
+    ) -> str:
+        keys = _openrouter_keys()
+        if len(keys) <= 1:
+            if keys:
+                self._api_key = keys[0]
+            return await super().generate(
+                prompt,
+                system=system,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+                temperature=temperature,
+            )
+
+        last_exc: Exception | None = None
+        for _ in range(len(keys)):
+            key = await self._acquire_key(keys)
+            self._api_key = key
+            try:
+                return await super().generate(
+                    prompt,
+                    system=system,
+                    max_tokens=max_tokens,
+                    json_mode=json_mode,
+                    temperature=temperature,
+                )
+            except Exception as e:
+                last_exc = e
+                cool, seconds = self._is_key_failure(e)
+                if not cool:
+                    raise
+                _OPENROUTER_KEY_COOLDOWN[key] = time.time() + seconds
+                logger.warning(
+                    "OpenRouter key ...%s hit its limit — switching to next key (cooldown %.0fs)",
+                    key[-4:],
+                    seconds,
+                )
+        raise last_exc or RuntimeError("All OpenRouter keys exhausted")
 
 
 class OmniRouteProvider(BaseAIProvider):

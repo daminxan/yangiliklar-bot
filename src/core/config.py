@@ -104,6 +104,10 @@ class Settings(BaseSettings):
 
     # OpenRouter
     openrouter_api_key: str = Field("", description="OpenRouter API key")
+    openrouter_api_keys: str = Field(
+        "",
+        description="Extra comma-separated OpenRouter keys for round-robin rotation",
+    )
     openrouter_api_base: str = Field(
         "https://openrouter.ai/api/v1",
         description="OpenRouter API base URL",
