@@ -106,20 +106,22 @@ class Publisher:
             return False
 
     async def publish_audio(self, audio_file: str, caption: str = "") -> bool:
-        """Publish an audio file (voice note) to the channel with an optional caption."""
+        """Publish an audio file (mp3) to the channel with an optional caption."""
         from aiogram.types import FSInputFile
 
         try:
-            msg = await self.bot.send_voice(
+            msg = await self.bot.send_audio(
                 chat_id=self.channel_id,
-                voice=FSInputFile(audio_file),
+                audio=FSInputFile(audio_file),
                 caption=caption,
                 parse_mode=ParseMode.HTML,
+                title="Kunlik kripto podkast",
+                performer="Madina & Sardor",
             )
-            logger.info("Published voice (msg_id=%d)", msg.message_id)
+            logger.info("Published audio (msg_id=%d)", msg.message_id)
             return True
         except Exception as e:
-            logger.error("Failed to publish voice: %s", e)
+            logger.error("Failed to publish audio: %s", e)
             return False
 
     async def publish_digest_message(

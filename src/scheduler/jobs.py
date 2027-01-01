@@ -19,6 +19,11 @@ from src.crypto_prices.live import LivePriceService
 
 logger = logging.getLogger(__name__)
 
+_UZ_MONTHS = [
+    "yanvar", "fevral", "mart", "aprel", "may", "iyun",
+    "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr",
+]
+
 _dedup_cache = DedupCache()
 
 # Serializes all AI-heavy work (collection analysis + digest rewriting) so the
@@ -266,36 +271,97 @@ async def generate_daily_digest(publisher: Publisher) -> None:
         logger.error("Error in generate_daily_digest: %s", e, exc_info=True)
 
 
-async def generate_podcast(publisher: Publisher) -> None:
-    """Scheduler job: generate and publish daily audio digest."""
-    from src.podcast_service.tts_engine import generate_audio
+async def _build_podcast_dialog() -> list[tuple[str, str]]:
+    """Build a Madina/Sardor dialog script from the latest digest + news."""
     from src.core.database import get_session
-    from src.core.repositories import DigestRepository
-    
+    from src.core.repositories import DigestRepository, NewsRepository
+
+    lines: list[tuple[str, str]] = []
+    today = date.today()
+    lines.append((
+        "Madina",
+        f"Assalomu alaykum! Bugun {today.day} {_UZ_MONTHS[today.month - 1]}, "
+        "kripto bozoridagi eng muhim yangiliklar bilan tanishamiz.",
+    ))
+
+    async with get_session() as session:
+        news_repo = NewsRepository(session)
+        digest_repo = DigestRepository(session)
+        recent = await news_repo.get_recent(hours=24, limit=10)
+        latest = await digest_repo.get_latest()
+
+    # Pick top items (newest digest window, by importance)
+    top = sorted(recent, key=lambda n: n.importance_score or 0, reverse=True)[:4]
+    for i, item in enumerate(top, start=1):
+        title = _clean_speech_text(item.title)
+        detail = _clean_speech_text(item.summary or item.analysis or "")
+        if title:
+            if i == 1:
+                lines.append(("Madina", f"Birinchi yangilik. {title}"))
+            else:
+                lines.append(("Madina", f"Keyingi yangilik. {title}"))
+        if detail:
+            lines.append(("Sardor", detail))
+
+    summary = _clean_speech_text(getattr(latest, "ai_summary", "") or "")
+    if summary:
+        lines.append(("Sardor", f"Umumiy xulosa. {summary}"))
+
+    lines.append((
+        "Madina",
+        "Shu bilan bugungi kripto podkastimiz yakunlandi. "
+        "Ertaga yana uchrashamiz. Savdolaringiz omadli bo'lsin!",
+    ))
+    return lines
+
+
+def _clean_speech_text(text: str, max_len: int = 320) -> str:
+    """Make digest text suitable for speech: strip HTML/emoji, cap length."""
+    import re as _re
+
+    if not text:
+        return ""
+    cleaned = _re.sub(r"<[^>]+>", " ", str(text))
+    # Drop emojis and other pictographs
+    cleaned = _re.sub(
+        r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", "", cleaned
+    )
+    cleaned = _re.sub(r"\s+", " ", cleaned).strip()
+    # Remove markdown artifacts
+    cleaned = cleaned.replace("**", "").replace("__", "")
+    if len(cleaned) > max_len:
+        cut = cleaned[:max_len]
+        # Prefer stopping at a sentence boundary
+        dot = cut.rfind(". ")
+        if dot > 100:
+            cut = cut[: dot + 1]
+        cleaned = cut.rstrip() + ("…" if not cut.endswith((".", "!", "?")) else "")
+    return cleaned
+
+
+async def generate_podcast(publisher: Publisher) -> None:
+    """Scheduler job: generate and publish a daily two-voice podcast dialog."""
+    from src.podcast_service.tts_engine import generate_dialog_audio
+
     logger.info("=== Starting daily podcast generation ===")
-    
+
     try:
-        # Get latest digest
-        async with get_session() as session:
-            repo = DigestRepository(session)
-            latest = await repo.get_latest()
-        
-        if not latest or not latest.ai_summary:
-            logger.warning("No digest found to generate podcast from")
+        lines = await _build_podcast_dialog()
+        if len(lines) < 2:
+            logger.warning("Not enough content for podcast — skipping")
             return
-            
+
         podcast_file = f"/tmp/podcast_{date.today()}.mp3"
-        
-        # Simple text for the podcast
-        text = f"Kunlik kripto yangiliklar digesti. {latest.ai_summary}"
-        
-        if await generate_audio(text, podcast_file):
-            await publisher.publish_audio(podcast_file, caption="🎙 Kunlik kripto yangiliklar podkasti")
+        if await generate_dialog_audio(lines, podcast_file):
+            await publisher.publish_audio(
+                podcast_file,
+                caption="🎙 Kunlik kripto yangiliklar podkasti — Madina va Sardor",
+            )
             if os.path.exists(podcast_file):
                 os.remove(podcast_file)
         else:
             logger.error("Podcast generation failed")
-            
+
     except Exception as e:
         logger.error("Error in generate_podcast: %s", e, exc_info=True)
 

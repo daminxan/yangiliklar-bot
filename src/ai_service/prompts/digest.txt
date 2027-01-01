@@ -10,6 +10,7 @@ QOIDALAR:
 7. Har bir itemdan keyin original source link ko'rsating.
 8. Sentiment emoji bilan birga emas, faqat text va sentiment maydonida ko'rsating.
 9. Markdown yo'q, kod bloki yo'q, izoh yo'q.
+10. Nojiddiy va qimor ma'nosini beruvchi so'zlar ("o'ynash", "o'yin", "qimor") ISHLATILMASIN — bozor harakati uchun "o'zgarish", "harakat", "tebranish", "faollashdi" kabi so'zlardan foydalaning.
 
 TARJIMA QOIDALARI:
 - Matn tabiiy o'zbek tiliga tarjima qilinsin.
