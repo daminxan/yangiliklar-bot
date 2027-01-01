@@ -117,6 +117,16 @@ async def on_startup(bot, publisher: Publisher) -> None:
             logger.error("One-off calendar post failed: %s", e, exc_info=True)
             await publisher.send_admin_notification(f"❌ <b>Kalendar posti xato:</b> {e}")
 
+    # One-off: trigger the daily podcast immediately (for on-demand testing)
+    if _os.environ.get("RUN_PODCAST_NOW") == "1":
+        logger.info("RUN_PODCAST_NOW=1 detected — triggering one-off podcast...")
+        try:
+            from src.scheduler.jobs import generate_podcast
+            await generate_podcast(publisher)
+        except Exception as e:
+            logger.error("One-off podcast failed: %s", e, exc_info=True)
+            await publisher.send_admin_notification(f"❌ <b>Podkast xato:</b> {e}")
+
 
 async def on_shutdown(bot, scheduler) -> None:
     """Actions to run on bot shutdown."""
