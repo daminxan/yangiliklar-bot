@@ -105,6 +105,23 @@ class Publisher:
             logger.error("Failed to publish photo: %s", e)
             return False
 
+    async def publish_audio(self, audio_file: str, caption: str = "") -> bool:
+        """Publish an audio file (voice note) to the channel with an optional caption."""
+        from aiogram.types import FSInputFile
+
+        try:
+            msg = await self.bot.send_voice(
+                chat_id=self.channel_id,
+                voice=FSInputFile(audio_file),
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+            )
+            logger.info("Published voice (msg_id=%d)", msg.message_id)
+            return True
+        except Exception as e:
+            logger.error("Failed to publish voice: %s", e)
+            return False
+
     async def publish_digest_message(
         self,
         title: str,

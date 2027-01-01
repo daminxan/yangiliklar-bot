@@ -130,6 +130,13 @@ class TelegraphDigestService:
             # 7. Persist: mark news published, save digest, update last-sent time
             await self._finalize(news_items, rewritten, msg_id, telegraph_url, footer)
             await schedule.set_last_digest_time(now)
+            
+            # 8. Trigger podcast generation
+            try:
+                from src.scheduler.jobs import generate_podcast
+                await generate_podcast(self.publisher)
+            except Exception as e:
+                logger.error("Podcast generation trigger failed: %s", e)
 
             logger.info(
                 "Digest complete: %d news published, page=%s, msg_id=%s",

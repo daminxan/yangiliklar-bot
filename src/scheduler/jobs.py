@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 from datetime import date, datetime, timezone
 
 from sqlalchemy.exc import IntegrityError
@@ -263,6 +264,40 @@ async def generate_daily_digest(publisher: Publisher) -> None:
 
     except Exception as e:
         logger.error("Error in generate_daily_digest: %s", e, exc_info=True)
+
+
+async def generate_podcast(publisher: Publisher) -> None:
+    """Scheduler job: generate and publish daily audio digest."""
+    from src.podcast_service.tts_engine import generate_audio
+    from src.core.database import get_session
+    from src.core.repositories import DigestRepository
+    
+    logger.info("=== Starting daily podcast generation ===")
+    
+    try:
+        # Get latest digest
+        async with get_session() as session:
+            repo = DigestRepository(session)
+            latest = await repo.get_latest()
+        
+        if not latest or not latest.ai_summary:
+            logger.warning("No digest found to generate podcast from")
+            return
+            
+        podcast_file = f"/tmp/podcast_{date.today()}.mp3"
+        
+        # Simple text for the podcast
+        text = f"Kunlik kripto yangiliklar digesti. {latest.ai_summary}"
+        
+        if await generate_audio(text, podcast_file):
+            await publisher.publish_audio(podcast_file, caption="🎙 Kunlik kripto yangiliklar podkasti")
+            if os.path.exists(podcast_file):
+                os.remove(podcast_file)
+        else:
+            logger.error("Podcast generation failed")
+            
+    except Exception as e:
+        logger.error("Error in generate_podcast: %s", e, exc_info=True)
 
 
 def _sentiment_emoji(sentiment: str | None) -> str:
